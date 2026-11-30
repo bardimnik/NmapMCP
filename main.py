@@ -590,9 +590,10 @@ async def quick_scan(target: str) -> str:
         target: Scan target.
 
     Returns:
-        JSON with open ports and services.
+        JSON with ports and services. Ports are listed with their state;
+        the summary counts only open ports.
     """
-    return await _arun(target, ["-sT", "-F", "-Pn", "-T4", "--open"], label="quick_scan")
+    return await _arun(target, ["-sT", "-F", "-Pn", "-T4"], label="quick_scan")
 
 
 @mcp.tool()
@@ -604,9 +605,9 @@ async def full_port_scan(target: str) -> str:
         target: Scan target.
 
     Returns:
-        JSON with all open TCP ports.
+        JSON with all TCP ports (listed with state; summary counts open ports).
     """
-    return await _arun(target, ["-sT", "-p-", "-Pn", "-T4", "--open"], label="full_port_scan")
+    return await _arun(target, ["-sT", "-p-", "-Pn", "-T4"], label="full_port_scan")
 
 
 @mcp.tool()
@@ -619,13 +620,13 @@ async def top_ports_scan(target: str, count: int = 1000) -> str:
         count:  Number of top ports to scan (1-65535).
 
     Returns:
-        JSON with open ports and services.
+        JSON with top ports and services (listed with state; summary counts open).
     """
     if not 1 <= count <= 65535:
         return json.dumps({"error": "count must be between 1 and 65535"})
     return await _arun(
         target,
-        ["--top-ports", str(count), "-sT", "-Pn", "-T4", "--open"],
+        ["--top-ports", str(count), "-sT", "-Pn", "-T4"],
         label="top_ports_scan",
     )
 
@@ -640,11 +641,11 @@ async def udp_scan(target: str, ports: str = "53,67,68,69,123,161,162,500,514,19
         ports:  Comma-separated port list or range.
 
     Returns:
-        JSON with open|filtered UDP ports.
+        JSON with UDP ports (listed with state; summary counts open ports).
     """
     return await _arun(
         target,
-        ["-sU", "-p", ports, "-T4", "--open", "--reason"],
+        ["-sU", "-p", ports, "-T4", "--reason"],
         label="udp_scan",
     )
 
@@ -659,11 +660,11 @@ async def syn_stealth_scan(target: str, ports: str = "1-1024") -> str:
         ports:  Port range (default: 1-1024).
 
     Returns:
-        JSON with open ports.
+        JSON with ports (listed with state; summary counts open ports).
     """
     return await _arun(
         target,
-        ["-sS", "-p", ports, "-T4", "--open", "--reason"],
+        ["-sS", "-p", ports, "-T4", "--reason"],
         label="syn_stealth",
     )
 
@@ -680,9 +681,9 @@ async def service_scan(target: str) -> str:
         target: Scan target.
 
     Returns:
-        JSON with service name, product, version, and CPE for each port.
+        JSON with service name, product, version, and CPE for each port (listed with state).
     """
-    return await _arun(target, ["-sT", "-sV", "-Pn", "-T4", "--open"], label="service_scan")
+    return await _arun(target, ["-sT", "-sV", "-Pn", "-T4"], label="service_scan")
 
 
 @mcp.tool()
@@ -1030,9 +1031,9 @@ async def ipv6_scan(target: str) -> str:
         target: IPv6 address or hostname with AAAA record.
 
     Returns:
-        JSON with scan results over IPv6.
+        JSON with scan results over IPv6 (ports listed with state).
     """
-    return await _arun(target, ["-6", "-sV", "-T4", "--open"], label="ipv6_scan")
+    return await _arun(target, ["-6", "-sV", "-T4"], label="ipv6_scan")
 
 
 # ---------------------------------------------------------------------------
@@ -1157,7 +1158,7 @@ async def get_host_summary(target: str) -> str:
     Returns:
         Formatted text summary.
     """
-    raw = await _arun(target, ["-sT", "-A", "-Pn", "-T4", "--open"], label="host_summary")
+    raw = await _arun(target, ["-sT", "-A", "-Pn", "-T4"], label="host_summary")
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -1266,7 +1267,7 @@ async def network_inventory(subnet: str) -> str:
         subnet: CIDR notation (e.g. "192.168.1.0/24").
 
     Returns:
-        JSON inventory with all live hosts, open ports, and services.
+        JSON inventory with all live hosts and their ports (listed with state).
     """
     sweep_json = await _arun(subnet, ["-sn", "-T4"], label="inv_sweep")
     try:
@@ -1282,7 +1283,7 @@ async def network_inventory(subnet: str) -> str:
         return json.dumps({"subnet": subnet, "live_hosts": 0, "inventory": []})
 
     target_str = " ".join(live_ips)
-    inv_json = await _arun(target_str, ["-sV", "--open", "-T4"], label="inv_service")
+    inv_json = await _arun(target_str, ["-sV", "-T4"], label="inv_service")
     try:
         inv = json.loads(inv_json)
     except json.JSONDecodeError:
