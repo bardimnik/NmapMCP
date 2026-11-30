@@ -542,7 +542,9 @@ async def ping_sweep(target: str) -> str:
     """
     return await _arun(
         target,
-        ["-sT", "-Pn", "-p", "22,80,443,445,3389", "-T4", "--open", "--reason"],
+        # No --open: when no common ports are open, nmap omits the <host> element
+        # entirely and hosts are lost. Listing all ports keeps up hosts visible.
+        ["-sT", "-Pn", "-p", "22,80,443,445,3389", "-T4", "--reason"],
         label="ping_sweep",
     )
 
