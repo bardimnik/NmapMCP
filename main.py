@@ -214,10 +214,23 @@ def validate_flags(flags: str) -> list[str]:
             if base in FLAGS_WITH_VALUES and "=" not in item:
                 if i + 1 >= len(parsed):
                     raise ValueError(f"Missing value for flag {base!r}")
-                validated.append(parsed[i + 1])
+                value = parsed[i + 1]
+                if value.startswith("-"):
+                    # A value that looks like a flag is not a value: reject it.
+                    # Otherwise e.g. "-p -F" would silently consume "-F" as ports.
+                    raise ValueError(
+                        f"Missing value for flag {base!r} (got flag {value!r} instead)"
+                    )
+                validated.append(value)
                 skip_next = True
         else:
-            validated.append(item)
+            # No positional tokens are legitimate: flags must be nmap flags and
+            # the target is appended separately. Anything else would reach nmap's
+            # argv and could be interpreted as an extra target.
+            raise ValueError(
+                f"Unexpected positional token in flags: {item!r}. "
+                "Pass targets separately; flags must be nmap flags."
+            )
     return validated
 
 
@@ -379,56 +392,59 @@ async def _run_scan(
     stdout_b = b""
     stderr_b = b""
 
-    async with get_semaphore():
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(), timeout=1800
-            )
-        except asyncio.TimeoutError:
+    try:
+        async with get_semaphore():
             try:
-                proc.kill()
-            except Exception:
-                pass
-            return {"error": "Scan timed out after 1800 s", "command": " ".join(cmd)}
-        except FileNotFoundError:
-            return {
-                "error": f"nmap not found at {NMAP_PATH!r}. "
-                         "Set NMAP_PATH env var to override.",
-                "command": " ".join(cmd),
-            }
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout_b, stderr_b = await asyncio.wait_for(
+                    proc.communicate(), timeout=1800
+                )
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                return {"error": "Scan timed out after 1800 s", "command": " ".join(cmd)}
+            except FileNotFoundError:
+                return {
+                    "error": f"nmap not found at {NMAP_PATH!r}. "
+                             "Set NMAP_PATH env var to override.",
+                    "command": " ".join(cmd),
+                }
 
-    elapsed = round(time.monotonic() - start_ts, 2)
-    stdout = stdout_b.decode(errors="replace")
-    stderr = stderr_b.decode(errors="replace")
+        elapsed = round(time.monotonic() - start_ts, 2)
+        stdout = stdout_b.decode(errors="replace")
+        stderr = stderr_b.decode(errors="replace")
 
-    parsed_hosts: list[dict] = []
-    if xml_output and os.path.exists(xml_path):
-        parsed_hosts = parse_nmap_xml(xml_path)
+        parsed_hosts: list[dict] = []
+        if xml_output and os.path.exists(xml_path):
+            parsed_hosts = parse_nmap_xml(xml_path)
+
+        result = {
+            "scan_id": _make_scan_id(target, extra_flags),
+            "label": label,
+            "command": " ".join(cmd),
+            "target": target,
+            "timestamp": utc_now,
+            "elapsed_seconds": elapsed,
+            "return_code": proc.returncode,
+            "hosts": parsed_hosts,
+            "raw_stdout": stdout,
+            "stderr": stderr if stderr else None,
+            "summary": _summarise(parsed_hosts),
+        }
+        _store_history(result)
+        return result
+    finally:
+        # Always clean up the temp XML file, including on timeout/error paths.
         try:
             os.remove(xml_path)
         except OSError:
             pass
-
-    result = {
-        "scan_id": _make_scan_id(target, extra_flags),
-        "label": label,
-        "command": " ".join(cmd),
-        "target": target,
-        "timestamp": utc_now,
-        "elapsed_seconds": elapsed,
-        "return_code": proc.returncode,
-        "hosts": parsed_hosts,
-        "raw_stdout": stdout,
-        "stderr": stderr if stderr else None,
-        "summary": _summarise(parsed_hosts),
-    }
-    _store_history(result)
-    return result
 
 
 def _make_scan_id(target: str, flags: list[str]) -> str:
@@ -445,6 +461,8 @@ def _store_history(record: dict) -> None:
 
 
 def _summarise(hosts: list[dict]) -> dict:
+    # Error entries (e.g. {"error": "XML parse error: ..."}) are not hosts.
+    hosts = [h for h in hosts if isinstance(h, dict) and "error" not in h]
     total = len(hosts)
     up = sum(1 for h in hosts if h.get("status") == "up")
     all_ports: list[dict] = []
@@ -1275,6 +1293,10 @@ async def network_inventory(subnet: str) -> str:
     try:
         sweep = json.loads(sweep_json)
     except json.JSONDecodeError:
+        return sweep_json
+    if "error" in sweep:
+        # Surface the sweep error (e.g. blocked public subnet) instead of
+        # silently reporting "0 live hosts".
         return sweep_json
 
     live_ips = [

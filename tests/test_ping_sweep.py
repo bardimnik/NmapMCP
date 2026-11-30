@@ -89,8 +89,34 @@ def test_no_open_flag_syn_stealth_scan(monkeypatch):
 
 
 def test_no_open_flag_network_inventory(monkeypatch):
-    # network_inventory calls _arun twice: inv_sweep (-sn) and inv_service (-sV)
-    captured = _capture_flags(monkeypatch)
+    # network_inventory calls _arun twice: inv_sweep (-sn) then inv_service (-sV).
+    # The sweep must return a live host, otherwise inv_service is never called
+    # and the assertion would be vacuous.
+    captured = []
+
+    async def fake_arun(target, flags, **kwargs):
+        captured.append(list(flags))
+        if "-sn" in flags:
+            hosts = [{
+                "status": "up", "ip": "192.168.1.1", "mac": "", "mac_vendor": "",
+                "hostnames": [], "os": [], "ports": [], "scripts": [],
+                "traceroute": [], "uptime": "", "distance": "",
+            }]
+        else:
+            hosts = []
+        return json.dumps({
+            "scan_id": "test", "label": "test", "target": target,
+            "timestamp": "2026-12-01T00:00:00+00:00", "elapsed_seconds": 0.01,
+            "command": "nmap", "return_code": 0, "hosts": hosts,
+            "raw_stdout": "", "stderr": None,
+            "summary": {"total_hosts": len(hosts), "hosts_up": len(hosts),
+                        "open_ports": 0, "services": {}},
+        })
+
+    monkeypatch.setattr(main, "_arun", fake_arun)
+
     asyncio.run(main.network_inventory("192.168.1.0/24"))
+
+    assert len(captured) == 2, f"expected 2 _arun calls, got {captured}"
     for flags in captured:
         assert "--open" not in flags

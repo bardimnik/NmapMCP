@@ -146,3 +146,29 @@ def test_open_flag_rejected_in_combination():
 def test_open_flag_with_value_rejected():
     with pytest.raises(ValueError):
         main.validate_flags("--open=true")
+
+
+# ---------------------------------------------------------------------------
+# Positional tokens must be rejected: they would reach nmap's argv verbatim
+# and could be interpreted as extra targets, bypassing the target validator.
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("positional", [
+    "8.8.8.8",
+    "-F 8.8.8.8",
+    "192.168.1.1",
+    "scan target 192.168.1.1",
+])
+def test_positional_tokens_rejected(positional):
+    with pytest.raises(ValueError, match="positional"):
+        main.validate_flags(positional)
+
+
+def test_value_flag_consumes_flag_like_value_rejected():
+    # "-p -F": -F starts with "-", so it must NOT be consumed as a port spec.
+    with pytest.raises(ValueError, match="Missing value"):
+        main.validate_flags("-p -F")
+
+
+def test_top_ports_consumes_flag_like_value_rejected():
+    with pytest.raises(ValueError, match="Missing value"):
+        main.validate_flags("--top-ports -sV")
