@@ -165,6 +165,11 @@ def _is_private(host: str) -> bool:
 
 
 def _is_private_single(h: str) -> bool:
+    h = h.strip()
+    # Strip brackets around IPv6 literals (e.g. "[::1]") — nmap accepts them
+    # and the target regex allows them, but ip_address() does not.
+    if h.startswith("[") and h.endswith("]") and len(h) >= 2:
+        h = h[1:-1]
     try:
         return any(ip_address(h) in net for net in _PRIVATE_NETS)
     except ValueError:
@@ -198,6 +203,39 @@ def _validate_target(target: str) -> str:
     return target
 
 
+# Value validators for the most security-sensitive value-flags.
+# Other value-flags remain verbatim (documented in validate_flags).
+_PORT_SPEC_RE = re.compile(r"^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$")
+
+
+def _validate_flag_value(base: str, value: str) -> None:
+    """Raise ValueError if the value is clearly invalid for the flag."""
+    if base == "-p":
+        if not _PORT_SPEC_RE.match(value):
+            raise ValueError(f"Invalid port spec for -p: {value!r}")
+    elif base == "--top-ports":
+        try:
+            n = int(value)
+        except ValueError:
+            raise ValueError(f"Invalid --top-ports value: {value!r}")
+        if not 1 <= n <= 65535:
+            raise ValueError(f"Invalid --top-ports value: {value!r} (must be 1-65535)")
+    elif base == "--version-intensity":
+        try:
+            n = int(value)
+        except ValueError:
+            raise ValueError(f"Invalid --version-intensity value: {value!r}")
+        if not 0 <= n <= 9:
+            raise ValueError(f"Invalid --version-intensity value: {value!r} (must be 0-9)")
+    elif base == "--script":
+        # Same NSE selector rules as the script_scan scripts parameter:
+        # names, wildcards, categories — no shell metachars, no path separators.
+        try:
+            _validate_scripts(value)
+        except ValueError as exc:
+            raise ValueError(f"Invalid --script value: {exc}")
+
+
 def validate_flags(flags: str) -> list[str]:
     parsed = shlex.split(flags)
     validated: list[str] = []
@@ -211,18 +249,24 @@ def validate_flags(flags: str) -> list[str]:
             if base not in ALLOWED_FLAGS:
                 raise ValueError(f"Flag not in allowlist: {item!r}")
             validated.append(item)
-            if base in FLAGS_WITH_VALUES and "=" not in item:
-                if i + 1 >= len(parsed):
-                    raise ValueError(f"Missing value for flag {base!r}")
-                value = parsed[i + 1]
-                if value.startswith("-"):
-                    # A value that looks like a flag is not a value: reject it.
-                    # Otherwise e.g. "-p -F" would silently consume "-F" as ports.
-                    raise ValueError(
-                        f"Missing value for flag {base!r} (got flag {value!r} instead)"
-                    )
-                validated.append(value)
-                skip_next = True
+            if base in FLAGS_WITH_VALUES:
+                if "=" in item:
+                    # Inline value: "--script=vuln". Validate it too.
+                    inline_value = item.split("=", 1)[1]
+                    _validate_flag_value(base, inline_value)
+                else:
+                    if i + 1 >= len(parsed):
+                        raise ValueError(f"Missing value for flag {base!r}")
+                    value = parsed[i + 1]
+                    if value.startswith("-"):
+                        # A value that looks like a flag is not a value: reject it.
+                        # Otherwise e.g. "-p -F" would silently consume "-F" as ports.
+                        raise ValueError(
+                            f"Missing value for flag {base!r} (got flag {value!r} instead)"
+                        )
+                    _validate_flag_value(base, value)
+                    validated.append(value)
+                    skip_next = True
         else:
             # No positional tokens are legitimate: flags must be nmap flags and
             # the target is appended separately. Anything else would reach nmap's

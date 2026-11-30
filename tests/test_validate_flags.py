@@ -79,22 +79,14 @@ def test_disallowed_flags_raise(bad_flags):
 @pytest.mark.parametrize("injection", [
     "--output-file=../../etc/passwd",   # unknown flag
     "-oZ /tmp/evil",                    # -oZ is not in allowlist
-    "--script=../../etc/passwd",        # --script is allowed but value is just a string;
-                                        # validate_flags only validates flags not values
-                                        # so this should PASS flag-check (value validation
-                                        # is nmap's responsibility) — document this behaviour
+    "--script=../../etc/passwd",        # path traversal in --script value
 ])
 def test_path_traversal_flag_check(injection):
-    # --output-file and -oZ are not in ALLOWED_FLAGS → must raise
-    if injection.startswith("--script="):
-        # --script IS in the allowlist; the path traversal in the value
-        # is NOT caught by flag validation (by design — nmap sandboxes it).
-        # This test documents that limitation explicitly.
-        result = main.validate_flags(injection)
-        assert isinstance(result, list)
-    else:
-        with pytest.raises(ValueError, match="not in allowlist"):
-            main.validate_flags(injection)
+    # --output-file and -oZ are not in ALLOWED_FLAGS → must raise;
+    # --script is in the allowlist but its value is validated against the
+    # NSE selector rules, so path traversal must be rejected too.
+    with pytest.raises(ValueError):
+        main.validate_flags(injection)
 
 
 # ---------------------------------------------------------------------------
@@ -172,3 +164,49 @@ def test_value_flag_consumes_flag_like_value_rejected():
 def test_top_ports_consumes_flag_like_value_rejected():
     with pytest.raises(ValueError, match="Missing value"):
         main.validate_flags("--top-ports -sV")
+
+
+# ---------------------------------------------------------------------------
+# Value validation for security-sensitive value-flags
+# ---------------------------------------------------------------------------
+def test_p_rejects_invalid_port_spec():
+    with pytest.raises(ValueError, match="Invalid port spec"):
+        main.validate_flags("-p 80;rm -rf /")
+
+
+def test_p_accepts_valid_port_spec():
+    assert main.validate_flags("-p 22,80,443,8000-8100") == ["-p", "22,80,443,8000-8100"]
+
+
+def test_top_ports_rejects_out_of_range():
+    with pytest.raises(ValueError, match="--top-ports"):
+        main.validate_flags("--top-ports 70000")
+
+
+def test_top_ports_rejects_non_numeric():
+    with pytest.raises(ValueError, match="--top-ports"):
+        main.validate_flags("--top-ports abc")
+
+
+def test_version_intensity_rejects_out_of_range():
+    with pytest.raises(ValueError, match="--version-intensity"):
+        main.validate_flags("--version-intensity 10")
+
+
+def test_script_rejects_shell_metachars():
+    with pytest.raises(ValueError, match="--script"):
+        main.validate_flags("--script vuln;rm -rf /")
+
+
+def test_script_rejects_path_traversal():
+    with pytest.raises(ValueError, match="--script"):
+        main.validate_flags("--script=../../etc/passwd")
+
+
+def test_script_accepts_valid_selector():
+    assert main.validate_flags("--script http-*") == ["--script", "http-*"]
+
+
+def test_inline_value_is_validated():
+    with pytest.raises(ValueError, match="--top-ports"):
+        main.validate_flags("--top-ports=99999")

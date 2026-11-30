@@ -30,7 +30,7 @@ Instead of forcing the AI to remember correct NSE script names and flag combos, 
 `network_inventory` runs a ping sweep first, then only runs service detection against hosts that responded — far more efficient than blindly throwing a service scan at an entire `/24`.
 
 **Human-readable summaries.**
-`get_host_summary` returns a formatted text report (hostname, OS guess, open ports, script highlights, traceroute) designed to be read directly by a person, not just parsed by a model.
+`get_host_summary` returns a formatted text report (hostname, OS guess, open ports, script highlights, traceroute) designed to be read directly by a person, not just parsed by a model. Note that summaries and `get_host_summary`/`diff_scans` only report **open** ports; the raw `hosts[].ports[]` lists include every port with its state (`open`/`closed`/`filtered`).
 
 ---
 
