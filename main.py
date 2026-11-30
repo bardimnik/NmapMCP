@@ -127,7 +127,9 @@ ALLOWED_FLAGS: set[str] = {
     # Output
     "-oX", "-oN", "-oG", "-oA", "--append-output",
     # Verbosity / debugging
-    "-v", "-vv", "-d", "-dd", "--reason", "--open", "--packet-trace",
+    "-v", "-vv", "-d", "-dd", "--reason", "--packet-trace",
+    # NOTE: --open is deliberately excluded: it makes nmap omit the <host>
+    # element entirely when no ports are open, losing host discovery info.
     # Misc
     "-6", "-n", "-R", "--dns-servers", "--traceroute", "--badsum",
     "--ip-options", "--ttl", "--spoof-mac", "--proxies",

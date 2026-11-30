@@ -14,11 +14,11 @@ import main
 @pytest.mark.parametrize("flags_str,expected", [
     ("-F -T4",        ["-F", "-T4"]),
     ("-sV",           ["-sV"]),
-    ("-sT -Pn --open",["−sT", "-Pn", "--open"]),   # note: validated list, not exact
+    ("-sT -Pn --reason",["-sT", "-Pn", "--reason"]),
     ("-A",            ["-A"]),
     ("-6 -n",         ["-6", "-n"]),
     ("-v -vv",        ["-v", "-vv"]),
-    ("--open --reason",["--open", "--reason"]),
+    ("--reason",      ["--reason"]),
 ])
 def test_allowed_flags_no_value(flags_str, expected):
     result = main.validate_flags(flags_str)
@@ -126,3 +126,23 @@ def test_mixed_valid_then_invalid():
 def test_empty_flags():
     result = main.validate_flags("")
     assert result == []
+
+
+
+# ---------------------------------------------------------------------------
+# --open is rejected: it makes nmap omit the <host> element entirely when
+# no ports are open, losing host-discovery info.
+# ---------------------------------------------------------------------------
+def test_open_flag_rejected():
+    with pytest.raises(ValueError):
+        main.validate_flags("--open")
+
+
+def test_open_flag_rejected_in_combination():
+    with pytest.raises(ValueError):
+        main.validate_flags("-sT -Pn --open")
+
+
+def test_open_flag_with_value_rejected():
+    with pytest.raises(ValueError):
+        main.validate_flags("--open=true")
