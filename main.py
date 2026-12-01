@@ -108,7 +108,7 @@ ALLOWED_FLAGS: set[str] = {
     "-sn", "-Pn", "-PS", "-PA", "-PU", "-PY", "-PE", "-PP", "-PM",
     "-PO", "-PR", "-sL",
     # Port spec
-    "-p", "-F", "--top-ports", "--port-ratio", "-r",
+    "-p", "-p-", "-F", "--top-ports", "--port-ratio", "-r",
     # Service / version
     "-sV", "--version-intensity", "--version-light", "--version-all",
     "--version-trace",
@@ -122,10 +122,11 @@ ALLOWED_FLAGS: set[str] = {
     # Aggressive
     "-A",
     # Scripts
-    "-sC", "--script", "--script-args", "--script-args-file",
+    "-sC", "--script", "--script-args",
     "--script-trace", "--script-updatedb",
-    # Output
-    "-oX", "-oN", "-oG", "-oA", "--append-output",
+    # Output (output-file flags are deliberately excluded: the server manages
+    # its own -oX temp file, and letting callers write arbitrary files is not
+    # something a scan tool should expose)
     # Verbosity / debugging
     "-v", "-vv", "-d", "-dd", "--reason", "--packet-trace",
     # NOTE: --open is deliberately excluded: it makes nmap omit the <host>
@@ -140,8 +141,7 @@ ALLOWED_FLAGS: set[str] = {
 
 FLAGS_WITH_VALUES: set[str] = {
     "-p", "--top-ports", "--port-ratio",
-    "--script", "--script-args", "--script-args-file", "--dns-servers",
-    "-oX", "-oN", "-oG", "-oA",
+    "--script", "--script-args", "--dns-servers",
     "--version-intensity",
     "--min-rtt-timeout", "--max-rtt-timeout", "--initial-rtt-timeout",
     "--max-retries", "--host-timeout", "--scan-delay", "--max-scan-delay",
@@ -208,11 +208,25 @@ def _validate_target(target: str) -> str:
 _PORT_SPEC_RE = re.compile(r"^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$")
 
 
+def _validate_ports_value(value: str) -> str:
+    """Validate a port-list/range string (same rules as the -p flag).
+
+    Every endpoint in every range must be within 1-65535.
+    """
+    if not _PORT_SPEC_RE.match(value):
+        raise ValueError(f"Invalid port spec: {value!r}")
+    for part in value.split(","):
+        for endpoint in part.split("-"):
+            n = int(endpoint)
+            if not 1 <= n <= 65535:
+                raise ValueError(f"Port out of range (1-65535): {n}")
+    return value
+
+
 def _validate_flag_value(base: str, value: str) -> None:
     """Raise ValueError if the value is clearly invalid for the flag."""
     if base == "-p":
-        if not _PORT_SPEC_RE.match(value):
-            raise ValueError(f"Invalid port spec for -p: {value!r}")
+        _validate_ports_value(value)
     elif base == "--top-ports":
         try:
             n = int(value)
@@ -252,6 +266,12 @@ def validate_flags(flags: str) -> list[str]:
             if base in FLAGS_WITH_VALUES:
                 if "=" in item:
                     # Inline value: "--script=vuln". Validate it too.
+                    if base == "-p":
+                        # nmap rejects "-p=80" as ambiguous; force the
+                        # separate "-p 80" form.
+                        raise ValueError(
+                            "Use separate '-p <ports>' form; nmap rejects '-p=<ports>'"
+                        )
                     inline_value = item.split("=", 1)[1]
                     _validate_flag_value(base, inline_value)
                 else:
@@ -412,6 +432,20 @@ def parse_nmap_xml(xml_path: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 # Core async runner
 # ---------------------------------------------------------------------------
+def _build_cmd(target: str, extra_flags: list[str], xml_path: str, xml_output: bool) -> list[str]:
+    """Build the nmap argv.
+
+    nmap does NOT split a single argv element on internal spaces: each target
+    must be its own argv element ("192.168.1.1 192.168.1.2" would be treated as
+    one hostname and fail to resolve).
+    """
+    cmd = [NMAP_PATH] + extra_flags
+    if xml_output:
+        cmd += ["-oX", xml_path]
+    cmd += target.split()
+    return cmd
+
+
 async def _run_scan(
     target: str,
     extra_flags: list[str],
@@ -426,10 +460,7 @@ async def _run_scan(
         xml_path = tmp.name
 
     # Build command using the explicit nmap path
-    cmd = [NMAP_PATH] + extra_flags
-    if xml_output:
-        cmd += ["-oX", xml_path]
-    cmd += [target]
+    cmd = _build_cmd(target, extra_flags, xml_path, xml_output)
 
     log.info("Running: %s", " ".join(cmd))
 
@@ -450,6 +481,10 @@ async def _run_scan(
             except asyncio.TimeoutError:
                 try:
                     proc.kill()
+                    # Reap the child before returning, otherwise the temp XML
+                    # may still be written to by the dying process in the
+                    # finally block that removes it.
+                    await proc.wait()
                 except Exception:
                     pass
                 return {"error": "Scan timed out after 1800 s", "command": " ".join(cmd)}
@@ -707,6 +742,10 @@ async def udp_scan(target: str, ports: str = "53,67,68,69,123,161,162,500,514,19
     Returns:
         JSON with UDP ports (listed with state; summary counts open ports).
     """
+    try:
+        _validate_ports_value(ports)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
     return await _arun(
         target,
         ["-sU", "-p", ports, "-T4", "--reason"],
@@ -726,6 +765,10 @@ async def syn_stealth_scan(target: str, ports: str = "1-1024") -> str:
     Returns:
         JSON with ports (listed with state; summary counts open ports).
     """
+    try:
+        _validate_ports_value(ports)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
     return await _arun(
         target,
         ["-sS", "-p", ports, "-T4", "--reason"],
@@ -776,6 +819,10 @@ async def banner_grab(target: str, ports: str = "21,22,23,25,80,110,143,443,3306
     Returns:
         JSON with banner text per port.
     """
+    try:
+        _validate_ports_value(ports)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
     return await _arun(
         target,
         ["-sV", "--script", "banner", "-p", ports, "-T4"],
@@ -880,6 +927,10 @@ async def ssl_scan(target: str, ports: str = "443,8443,8080,8888") -> str:
     Returns:
         JSON with TLS cipher lists, cert info, and vulnerability flags.
     """
+    try:
+        _validate_ports_value(ports)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
     return await _arun(
         target,
         [
@@ -908,6 +959,10 @@ async def http_enum(target: str, ports: str = "80,443,8080,8443") -> str:
     Returns:
         JSON with HTTP findings per port.
     """
+    try:
+        _validate_ports_value(ports)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
     return await _arun(
         target,
         [
@@ -1231,6 +1286,11 @@ async def get_host_summary(target: str) -> str:
     if "error" in data:
         return f"Error: {data['error']}"
 
+    # Error entries (e.g. XML parse errors) are not hosts; filtering them
+    # keeps the report honest about what actually happened.
+    error_entries = [h for h in data.get("hosts", []) if isinstance(h, dict) and "error" in h]
+    hosts = [h for h in data.get("hosts", []) if isinstance(h, dict) and "error" not in h]
+
     lines = [
         f"=== Host Summary: {data['target']} ===",
         f"Scanned at : {data['timestamp']}",
@@ -1238,7 +1298,9 @@ async def get_host_summary(target: str) -> str:
         f"Command    : {data['command']}",
         "",
     ]
-    for host in data.get("hosts", []):
+    if error_entries and not hosts:
+        lines.append(f"Error: {error_entries[0]['error']}")
+    for host in hosts:
         ip = host.get("ip", "?")
         status = host.get("status", "?")
         hostnames = ", ".join(h["name"] for h in host.get("hostnames", []) if h.get("name"))
@@ -1313,6 +1375,10 @@ async def script_scan(target: str, scripts: str, ports: str = "", extra_flags: s
         return json.dumps({"error": str(exc)}, indent=2)
     flags: list[str] = ["--script", scripts, "-T4"]
     if ports:
+        try:
+            _validate_ports_value(ports)
+        except ValueError as exc:
+            return json.dumps({"error": str(exc)})
         flags += ["-p", ports]
     if extra_flags:
         try:
@@ -1343,9 +1409,24 @@ async def network_inventory(subnet: str) -> str:
         # silently reporting "0 live hosts".
         return sweep_json
 
+    sweep_hosts = sweep.get("hosts", [])
+    sweep_errors = [h for h in sweep_hosts if isinstance(h, dict) and "error" in h]
+    if sweep_errors and not any(isinstance(h, dict) and "error" not in h for h in sweep_hosts):
+        # The sweep itself failed (e.g. XML parse error); surface it instead
+        # of reporting "0 live hosts".
+        return json.dumps(
+            {
+                "subnet": subnet,
+                "live_hosts": 0,
+                "error": sweep_errors[0]["error"],
+                "inventory": [],
+            },
+            indent=2,
+        )
+
     live_ips = [
-        h["ip"] for h in sweep.get("hosts", [])
-        if h.get("status") == "up" and h.get("ip")
+        h["ip"] for h in sweep_hosts
+        if isinstance(h, dict) and "error" not in h and h.get("status") == "up" and h.get("ip")
     ]
     if not live_ips:
         return json.dumps({"subnet": subnet, "live_hosts": 0, "inventory": []})
@@ -1356,13 +1437,23 @@ async def network_inventory(subnet: str) -> str:
         inv = json.loads(inv_json)
     except json.JSONDecodeError:
         return inv_json
+    if "error" in inv:
+        # Surface the service-scan error (e.g. timeout) instead of reporting
+        # live hosts with an empty inventory.
+        inv["subnet"] = subnet
+        inv["live_hosts"] = len(live_ips)
+        return json.dumps(inv, indent=2)
+
+    inv_hosts = [h for h in inv.get("hosts", []) if isinstance(h, dict) and "error" not in h]
+    inv_errors = [h for h in inv.get("hosts", []) if isinstance(h, dict) and "error" in h]
 
     return json.dumps(
         {
             "subnet": subnet,
             "live_hosts": len(live_ips),
-            "inventory": inv.get("hosts", []),
+            "inventory": inv_hosts,
             "summary": inv.get("summary", {}),
+            **({"error": inv_errors[0]["error"]} if inv_errors else {}),
         },
         indent=2,
     )

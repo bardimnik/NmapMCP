@@ -2,7 +2,7 @@
 
 > **Note (2026-12-01):** This file is the verbatim evidence from the 2026-09-19 run
 > (108 tests). It is kept as a historical record and is no longer current: the
-> current suite is 136 offline tests plus 7 live localhost smoke tests. See the
+> current suite is 175 offline tests plus 7 live localhost smoke tests. See the
 > README's "Run the tests" section for current commands. Do not cite the numbers
 > below as current.
 

@@ -121,7 +121,7 @@ This installs the runtime dependencies (including `mcp` 2.x) and the dev depende
 .venv/bin/python -m pytest tests/ -q -k "not live"
 ```
 
-This runs the offline unit/guardrail suite (136 tests). Live localhost smoke tests are excluded with `-k "not live"`; they require the nmap binary and are in `tests/test_live_localhost.py`:
+This runs the offline unit/guardrail suite (175 tests). Live localhost smoke tests are excluded with `-k "not live"`; they require the nmap binary and are in `tests/test_live_localhost.py`:
 
 ```
 .venv/bin/python -m pytest tests/test_live_localhost.py -v
@@ -178,7 +178,7 @@ This project is published for **educational and authorized-testing purposes only
 
 Being transparent about where this stands:
 
-- Test suite is 136 offline tests plus 7 live localhost smoke tests; live tests are not part of CI and require a working nmap binary
+- Test suite is 175 offline tests plus 7 live localhost smoke tests; live tests are not part of CI and require a working nmap binary
 - Single-file architecture (`main.py`) — works well, but a future split into runner/parser/validator/tools modules would improve maintainability
 - Scan history is in-memory only and does not persist across restarts; no persistent audit log yet
 - No per-target rate limiting (only global parallelism is capped)
